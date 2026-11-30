@@ -1,7 +1,7 @@
 # SMS to Sheets — Project Specification (`SPEC.md`)
 
 **Application ID**: `com.sms2sheets.app`  
-**Current Version**: `1.2.0` (`versionCode = 3`)  
+**Current Version**: `1.3.0` (`versionCode = 4`)  
 **Minimum SDK**: Android 8.0 (API 26)  
 **Target / Compile SDK**: Android 15 (API 35)  
 
@@ -15,14 +15,15 @@
 1. **Manual Inbox Sync (`InboxScreen`)**
    - Reads up to 500 recent inbox messages from `Telephony.Sms.Inbox.CONTENT_URI`.
    - Groups messages by sender address/number (`SenderSummary`) with per-sender counts, filter chips, and search.
-   - Multi-select messages and upload to any configured Google Sheet destination, optional Tab override, and custom **Columns to Upload** selection (`UploadSheetDialog`).
+   - Multi-select messages and upload chronologically (oldest to newest) to any configured Google Sheet destination, optional Tab override, and custom **Columns to Upload** selection (`UploadSheetDialog`).
    - Marks already-synced messages with a `Synced` badge.
 2. **Automatic & Backfill Routing Rules (`RulesScreen`, `RuleEditorDialog`)**
    - Routes messages from specific phone numbers/sender IDs (comma-separated, or `*` for all) using `CONTAINS`, `EXACT` (with normalized trailing 10-digit phone comparison), or `REGEX` matching, plus optional comma-separated keyword filters.
    - Routes each rule to a chosen `SheetDestinationEntity` and optional `targetTabOverride`.
+   - Configurable **Insert Row Position** (`InsertPosition`: `BOTTOM` appends oldest-to-newest at the bottom; `TOP` inserts newest-to-oldest directly below row 1 header).
    - Configurable **Columns to Upload** (`SheetColumn`) per rule (`All`, `Minimal`, or individual column chips).
    - **Auto-Sync** toggle runs automatically in the background on incoming SMS (`SmsReceiver` → `WorkManager` `SmsUploadWorker` with `NetworkType.CONNECTED` constraint and exponential backoff retry up to 3 attempts).
-   - **Sync Existing** runs any rule retroactively against existing inbox messages.
+   - **Sync Existing** runs a single rule retroactively against existing inbox messages; **Sync All** at the top of `RulesScreen` runs all enabled rules in one tap.
 3. **Smart Data Extraction (`MessageExtractor`)**
    - **Extracted Amount**: Detects currency prefixes/suffixes (`BDT`, `Tk`, `TAKA`, `USD`, `EUR`, `GBP`, `INR`, `RS`, `SGD`, `AED`, `SAR`, `$`, `€`, `£`, `₹`, `৳`) and labeled amounts (`amount`, `paid`, `received`, `debited`, `credited`, `total`, `balance`).
    - **Extracted Code / OTP**: Extracts 4–8 digit OTP/PIN/verification codes or transaction/reference IDs (`TrxID`, `TxnID`, `Ref`).
@@ -35,6 +36,9 @@
 6. **System Light / Dark Theme (`Theme.kt`, `values-night/themes.xml`)**
    - Automatically follows Android system Light/Dark mode (`isSystemInDarkTheme()`).
    - Disables vendor force-dark (`android:forceDarkAllowed="false"`) on API 29+ and uses explicit high-contrast palettes (`LocalStatusColors`) for success/error/info snackbar notifications, switches, chips, and log pills.
+7. **Local Backup & Restore (`BackupManager`, `BackupRestoreDialog`)**
+   - Exports all `SheetDestinationEntity` settings and `RoutingRuleEntity` rules to a local `.json` file via Android Storage Access Framework (`CreateDocument`), persisting outside app-private storage so backups survive uninstall/reinstall without extra storage permissions.
+   - Restores destinations and rules from a selected `.json` file (`OpenDocument`) inside a Room transaction, remapping `destinationId` foreign keys (with destination-name fallback) and avoiding duplicate entries.
 
 ---
 
@@ -45,10 +49,10 @@
 | Language | Kotlin `2.0.21` (JVM 17) |
 | Build System | Gradle `8.9`, Android Gradle Plugin `8.7.3`, KSP `2.0.21-1.0.27` |
 | UI | Jetpack Compose (BOM `2024.10.01`), Material 3, Material Icons Extended |
-| Persistence | Room `2.6.1` (`sms_to_sheets.db`, schema v2 with `MIGRATION_1_2`) |
+| Persistence | Room `2.6.1` (`sms_to_sheets.db`, schema v3 with `MIGRATION_1_2` and `MIGRATION_2_3`) |
 | Background Work | AndroidX WorkManager `2.9.1` |
 | Networking | OkHttp `4.12.0` (`followRedirects = true`, `followSslRedirects = true`) + `org.json` |
-| Backend Bridge | Google Apps Script Web App (`apps-script/Code.gs`, v`1.2.0`) |
+| Backend Bridge | Google Apps Script Web App (`apps-script/Code.gs`, v`1.3.0`) |
 | Testing | JUnit `4.13.2` |
 
 ---
@@ -58,9 +62,11 @@
 ```text
 .
 ├── apps-script/
-│   └── Code.gs                       # Google Apps Script Web App bridge (v1.2.0)
+│   └── Code.gs                       # Google Apps Script Web App bridge (v1.3.0)
 ├── app/
 │   ├── build.gradle.kts              # Android module config, dependencies, release signing
+│   ├── build/outputs/apk/release/
+│   │   └── app-release.apk           # Tracked signed release APK (v1.3.0)
 │   ├── proguard-rules.pro            # R8 keep rules for Room, WorkManager, Receiver, enums
 │   └── src/
 │       ├── main/
@@ -69,6 +75,7 @@
 │       │   │   ├── SmsToSheetsApp.kt
 │       │   │   ├── MainActivity.kt
 │       │   │   ├── data/
+│       │   │   │   ├── backup/       # BackupManager.kt
 │       │   │   │   ├── db/           # Entities.kt, Daos.kt, Converters.kt, AppDatabase.kt
 │       │   │   │   └── model/        # SmsMessageItem.kt, SheetColumn.kt
 │       │   │   ├── domain/           # MessageExtractor.kt
@@ -77,10 +84,11 @@
 │       │   │   └── ui/
 │       │   │       ├── MainViewModel.kt
 │       │   │       ├── theme/        # Theme.kt
-│       │   │       ├── components/   # DestinationEditorDialog.kt, RuleEditorDialog.kt, UploadSheetDialog.kt, SetupGuideDialog.kt
+│       │   │       ├── components/   # BackupRestoreDialog.kt, DestinationEditorDialog.kt, RuleEditorDialog.kt, UploadSheetDialog.kt, SetupGuideDialog.kt
 │       │   │       └── screens/      # InboxScreen.kt, RulesScreen.kt, DestinationsScreen.kt, LogsScreen.kt
 │       │   └── res/                  # values/, values-night/, values-v29/, values-night-v29/, drawable/, mipmap-anydpi-v26/
 │       └── test/java/com/sms2sheets/app/
+│           ├── data/db/ConvertersTest.kt
 │           ├── data/model/SheetColumnTest.kt
 │           └── domain/MessageExtractorTest.kt
 ├── gradle/
@@ -95,16 +103,17 @@
 
 ---
 
-## 4. Database Schema (`AppDatabase`, Version 2)
+## 4. Database Schema (`AppDatabase`, Version 3)
 
 - **`sheet_destinations`** (`SheetDestinationEntity`):
   `id`, `name`, `webAppUrl`, `spreadsheetId`, `sheetTabName`, `secretToken`, `createdAt`
 - **`routing_rules`** (`RoutingRuleEntity`, FK `destinationId` → `sheet_destinations.id` `ON DELETE CASCADE`):
-  `id`, `name`, `senderFilter`, `matchMode` (`CONTAINS | EXACT | REGEX`), `keywordFilter`, `destinationId`, `targetTabOverride`, `extractAmount`, `extractOtp`, `customRegex`, `selectedColumns`, `autoSyncEnabled`, `isEnabled`, `createdAt`
+  `id`, `name`, `senderFilter`, `matchMode` (`CONTAINS | EXACT | REGEX`), `keywordFilter`, `destinationId`, `targetTabOverride`, `extractAmount`, `extractOtp`, `customRegex`, `selectedColumns`, `autoSyncEnabled`, `isEnabled`, `insertPosition` (`BOTTOM | TOP`), `createdAt`
 - **`upload_logs`** (`UploadLogEntity`):
-  `id`, `smsKey`, `sender`, `body`, `timestampMillis`, `extractedAmount`, `extractedCode`, `customExtract`, `ruleName`, `selectedColumns`, `destinationId`, `destinationName`, `sheetTabName`, `source` (`MANUAL | AUTO | RULE_SYNC | RETRY`), `status` (`PENDING | SUCCESS | FAILED`), `errorMessage`, `uploadedAt`
-- **Migration (`MIGRATION_1_2`)**:
-  Adds `selectedColumns` to `routing_rules` (defaulting to `SheetColumn.defaultSerialized`) and `upload_logs` (defaulting to `''`).
+  `id`, `smsKey`, `sender`, `body`, `timestampMillis`, `extractedAmount`, `extractedCode`, `customExtract`, `ruleName`, `selectedColumns`, `destinationId`, `destinationName`, `sheetTabName`, `source` (`MANUAL | AUTO | RULE_SYNC | RETRY`), `status` (`PENDING | SUCCESS | FAILED`), `insertPosition` (`BOTTOM | TOP`), `errorMessage`, `uploadedAt`
+- **Migrations**:
+  - `MIGRATION_1_2`: Adds `selectedColumns` to `routing_rules` (defaulting to `SheetColumn.defaultSerialized`) and `upload_logs` (defaulting to `''`).
+  - `MIGRATION_2_3`: Adds `insertPosition` (`TEXT NOT NULL DEFAULT 'BOTTOM'`) to `routing_rules` and `upload_logs`.
 
 ---
 
@@ -125,7 +134,7 @@
 
 ---
 
-## 6. Google Apps Script API Contract (`apps-script/Code.gs` v1.2.0)
+## 6. Google Apps Script API Contract (`apps-script/Code.gs` v1.3.0)
 
 ### Health Check (`GET <webAppUrl>`)
 Response:
@@ -133,7 +142,7 @@ Response:
 {
   "ok": true,
   "service": "SMS to Sheets Bridge",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "timestamp": "2026-11-25T10:00:00.000Z"
 }
 ```
@@ -145,6 +154,7 @@ Request JSON:
   "secret": "optional-secret-token",
   "spreadsheetId": "optional-spreadsheet-id",
   "sheetName": "TargetTab",
+  "insertPosition": "TOP",
   "columns": ["Date / Time", "Sender", "Extracted Amount"],
   "rows": [
     {
@@ -162,7 +172,8 @@ Behavior:
 - Gets or creates `sheetName`.
 - If `sheet.getLastRow() <= 1`, writes exact `columns` to Row 1; otherwise preserves existing Row 1 headers and appends any newly requested columns.
 - Deduplicates by `Message ID` if the `"Message ID"` column exists.
-- Returns `{ ok, version, spreadsheetName, sheetName, columns, inserted, skipped }`.
+- Inserts rows directly below the header (Row 2, resetting font weight and background) when `insertPosition === "TOP"`, or appends at the bottom otherwise; when `Date / Time` is present and at least 2 data rows exist, sorts data rows by `Date / Time` (`descending` for `TOP`, `ascending` for `BOTTOM`).
+- Returns `{ ok, version, spreadsheetName, sheetName, columns, insertPosition, inserted, skipped }`.
 
 ---
 

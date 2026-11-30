@@ -11,7 +11,7 @@
  * 5. Copy the Web App URL (ends with /exec) into the Android app.
  */
 
-const SCRIPT_VERSION = "1.2.0";
+const SCRIPT_VERSION = "1.3.0";
 const SECRET_TOKEN = ""; // Optional: e.g. "my-secret-123"
 const DEFAULT_SHEET_NAME = "SMS_Logs";
 
@@ -77,6 +77,9 @@ function doPost(e) {
     const requestedHeaders = resolveRequestedHeaders(payload.columns);
     const activeHeaders = ensureHeaders(sheet, requestedHeaders);
     const requestedSet = new Set(requestedHeaders);
+    const insertPosition = (payload.insertPosition || "BOTTOM").toString().trim().toUpperCase() === "TOP"
+      ? "TOP"
+      : "BOTTOM";
 
     const msgIdColIndex = activeHeaders.indexOf("Message ID");
     const existingIds = msgIdColIndex >= 0
@@ -110,10 +113,31 @@ function doPost(e) {
     }
 
     if (valuesToAppend.length > 0) {
-      const startRow = sheet.getLastRow() + 1;
-      sheet
-        .getRange(startRow, 1, valuesToAppend.length, activeHeaders.length)
-        .setValues(valuesToAppend);
+      if (insertPosition === "TOP") {
+        // Insert directly below row 1 (header) so newest records stay at the top
+        if (sheet.getLastRow() > 1) {
+          sheet.insertRowsBefore(2, valuesToAppend.length);
+        }
+        const topRange = sheet.getRange(2, 1, valuesToAppend.length, activeHeaders.length);
+        topRange.setFontWeight("normal");
+        topRange.setBackground(null);
+        topRange.setValues(valuesToAppend);
+      } else {
+        const startRow = sheet.getLastRow() + 1;
+        sheet
+          .getRange(startRow, 1, valuesToAppend.length, activeHeaders.length)
+          .setValues(valuesToAppend);
+      }
+
+      // Keep all data rows ordered by SMS "Date / Time" (newest->oldest for TOP, oldest->newest for BOTTOM)
+      const dateColIndex = activeHeaders.indexOf("Date / Time");
+      const lastRow = sheet.getLastRow();
+      if (dateColIndex >= 0 && lastRow > 2) {
+        const totalCols = Math.max(activeHeaders.length, sheet.getLastColumn());
+        sheet
+          .getRange(2, 1, lastRow - 1, totalCols)
+          .sort({ column: dateColIndex + 1, ascending: insertPosition !== "TOP" });
+      }
     }
 
     return jsonResponse({
@@ -122,6 +146,7 @@ function doPost(e) {
       spreadsheetName: spreadsheet.getName(),
       sheetName: sheet.getName(),
       columns: activeHeaders,
+      insertPosition: insertPosition,
       inserted: valuesToAppend.length,
       skipped: skipped
     });

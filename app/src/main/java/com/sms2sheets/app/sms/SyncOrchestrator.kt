@@ -1,6 +1,7 @@
 package com.sms2sheets.app.sms
 
 import com.sms2sheets.app.data.db.AppDatabase
+import com.sms2sheets.app.data.db.InsertPosition
 import com.sms2sheets.app.data.db.RoutingRuleEntity
 import com.sms2sheets.app.data.db.SheetDestinationEntity
 import com.sms2sheets.app.data.db.UploadLogEntity
@@ -49,7 +50,7 @@ class SyncOrchestrator(
         val pendingMessages = mutableListOf<Pair<SmsMessageItem, SheetUploadRow>>()
         var skippedLocal = 0
 
-        for (sms in messages) {
+        for (sms in messages.sortedBy { it.timestampMillis }) {
             if (logDao.isAlreadyUploaded(sms.smsKey, destination.id, targetTab)) {
                 skippedLocal++
                 continue
@@ -177,7 +178,13 @@ class SyncOrchestrator(
                 source = "AUTO"
             )
 
-            val result = uploader.uploadBatch(destination, targetTab, listOf(row), selectedCols)
+            val result = uploader.uploadBatch(
+                destination = destination,
+                sheetTabOverride = targetTab,
+                rows = listOf(row),
+                selectedColumns = selectedCols,
+                insertPosition = rule.insertPosition
+            )
             logDao.insert(
                 UploadLogEntity(
                     smsKey = smsKey,
@@ -194,6 +201,7 @@ class SyncOrchestrator(
                     sheetTabName = targetTab,
                     source = "AUTO",
                     status = if (result.success) UploadStatus.SUCCESS else UploadStatus.FAILED,
+                    insertPosition = rule.insertPosition,
                     errorMessage = result.errorMessage,
                     uploadedAt = System.currentTimeMillis()
                 )
@@ -217,7 +225,15 @@ class SyncOrchestrator(
             destination.sheetTabName.trim().ifEmpty { "SMS_Logs" }
         }
 
-        val matching = inboxMessages.filter { MessageExtractor.matchesRule(it.sender, it.body, rule) }
+        val matching = inboxMessages
+            .filter { MessageExtractor.matchesRule(it.sender, it.body, rule) }
+            .let { list ->
+                if (rule.insertPosition == InsertPosition.TOP) {
+                    list.sortedByDescending { it.timestampMillis }
+                } else {
+                    list.sortedBy { it.timestampMillis }
+                }
+            }
         if (matching.isEmpty()) {
             return SyncSummary(0, 0, 0, "No inbox messages matched '${rule.name}'")
         }
@@ -261,7 +277,13 @@ class SyncOrchestrator(
             )
         }
 
-        val result = uploader.uploadBatch(destination, targetTab, pending.map { it.second }, selectedCols)
+        val result = uploader.uploadBatch(
+            destination = destination,
+            sheetTabOverride = targetTab,
+            rows = pending.map { it.second },
+            selectedColumns = selectedCols,
+            insertPosition = rule.insertPosition
+        )
         val now = System.currentTimeMillis()
         pending.forEach { (sms, row) ->
             logDao.insert(
@@ -280,6 +302,7 @@ class SyncOrchestrator(
                     sheetTabName = targetTab,
                     source = "RULE_SYNC",
                     status = if (result.success) UploadStatus.SUCCESS else UploadStatus.FAILED,
+                    insertPosition = rule.insertPosition,
                     errorMessage = result.errorMessage,
                     uploadedAt = now
                 )
@@ -288,7 +311,7 @@ class SyncOrchestrator(
 
         return if (result.success) {
             val warningSuffix = if (result.legacyScriptWarning) {
-                " (Update Code.gs & deploy New version for custom columns)"
+                " (Update Code.gs & deploy New version for Top-row insert / custom columns)"
             } else {
                 ""
             }
@@ -308,6 +331,44 @@ class SyncOrchestrator(
         }
     }
 
+    suspend fun syncAllRules(inboxMessages: List<SmsMessageItem>): SyncSummary {
+        val activeRules = ruleDao.getEnabledRules()
+        if (activeRules.isEmpty()) {
+            return SyncSummary(0, 0, 0, "No active rules to sync")
+        }
+
+        var totalUploaded = 0
+        var totalSkipped = 0
+        var totalFailed = 0
+        var firstFailureMessage = ""
+
+        for (rule in activeRules) {
+            val summary = runRuleOnExistingMessages(rule, inboxMessages)
+            totalUploaded += summary.uploadedCount
+            totalSkipped += summary.skippedCount
+            totalFailed += summary.failedCount
+            if (summary.failedCount > 0 && firstFailureMessage.isEmpty()) {
+                firstFailureMessage = summary.message
+            }
+        }
+
+        val message = when {
+            totalFailed > 0 ->
+                "Synced ${activeRules.size} rule(s): $totalUploaded uploaded, $totalSkipped skipped, $totalFailed failed ($firstFailureMessage)"
+            totalUploaded > 0 ->
+                "Synced ${activeRules.size} rule(s): uploaded $totalUploaded message(s) ($totalSkipped skipped)"
+            else ->
+                "Synced ${activeRules.size} rule(s): all matching messages already synced ($totalSkipped skipped)"
+        }
+
+        return SyncSummary(
+            uploadedCount = totalUploaded,
+            skippedCount = totalSkipped,
+            failedCount = totalFailed,
+            message = message
+        )
+    }
+
     suspend fun retryLog(log: UploadLogEntity): SyncSummary {
         val destination = destinationDao.getById(log.destinationId)
             ?: return SyncSummary(0, 0, 1, "Destination '${log.destinationName}' was deleted")
@@ -325,7 +386,13 @@ class SyncOrchestrator(
         )
 
         val selectedCols = SheetColumn.deserialize(log.selectedColumns)
-        val result = uploader.uploadBatch(destination, log.sheetTabName, listOf(row), selectedCols)
+        val result = uploader.uploadBatch(
+            destination = destination,
+            sheetTabOverride = log.sheetTabName,
+            rows = listOf(row),
+            selectedColumns = selectedCols,
+            insertPosition = log.insertPosition
+        )
         logDao.update(
             log.copy(
                 status = if (result.success) UploadStatus.SUCCESS else UploadStatus.FAILED,

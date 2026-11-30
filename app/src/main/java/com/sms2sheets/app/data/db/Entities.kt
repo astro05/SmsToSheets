@@ -18,6 +18,11 @@ enum class UploadStatus {
     FAILED
 }
 
+enum class InsertPosition {
+    BOTTOM,
+    TOP
+}
+
 @Entity(tableName = "sheet_destinations")
 data class SheetDestinationEntity(
     @PrimaryKey(autoGenerate = true)
@@ -57,6 +62,7 @@ data class RoutingRuleEntity(
     val selectedColumns: String = SheetColumn.defaultSerialized,
     val autoSyncEnabled: Boolean = true,
     val isEnabled: Boolean = true,
+    val insertPosition: InsertPosition = InsertPosition.BOTTOM,
     val createdAt: Long = System.currentTimeMillis()
 )
 
@@ -78,6 +84,7 @@ data class UploadLogEntity(
     val sheetTabName: String,
     val source: String,
     val status: UploadStatus,
+    val insertPosition: InsertPosition = InsertPosition.BOTTOM,
     val errorMessage: String = "",
     val uploadedAt: Long = System.currentTimeMillis()
 )

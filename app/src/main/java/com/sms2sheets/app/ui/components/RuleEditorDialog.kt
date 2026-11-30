@@ -32,6 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.sms2sheets.app.data.db.InsertPosition
 import com.sms2sheets.app.data.db.MatchMode
 import com.sms2sheets.app.data.db.RoutingRuleEntity
 import com.sms2sheets.app.data.db.SheetDestinationEntity
@@ -56,7 +57,8 @@ fun RuleEditorDialog(
         targetTabOverride: String,
         customRegex: String,
         selectedColumns: List<SheetColumn>,
-        autoSyncEnabled: Boolean
+        autoSyncEnabled: Boolean,
+        insertPosition: InsertPosition
     ) -> Unit
 ) {
     var name by remember {
@@ -87,6 +89,9 @@ fun RuleEditorDialog(
         )
     }
     var autoSyncEnabled by remember { mutableStateOf(initial?.autoSyncEnabled ?: true) }
+    var insertPosition by remember {
+        mutableStateOf(initial?.insertPosition ?: InsertPosition.BOTTOM)
+    }
     var destMenuExpanded by remember { mutableStateOf(false) }
 
     val canSave = name.isNotBlank() &&
@@ -246,6 +251,46 @@ fun RuleEditorDialog(
                 }
 
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Insert Row Position", style = MaterialTheme.typography.labelLarge)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        FilterChip(
+                            selected = insertPosition == InsertPosition.BOTTOM,
+                            onClick = { insertPosition = InsertPosition.BOTTOM },
+                            label = { Text("Bottom (Usual)") },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                containerColor = MaterialTheme.colorScheme.surface,
+                                labelColor = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        )
+                        FilterChip(
+                            selected = insertPosition == InsertPosition.TOP,
+                            onClick = { insertPosition = InsertPosition.TOP },
+                            label = { Text("Top (Below Header)") },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                containerColor = MaterialTheme.colorScheme.surface,
+                                labelColor = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        )
+                    }
+                    Text(
+                        text = if (insertPosition == InsertPosition.TOP) {
+                            "Latest data will be inserted at row 2 right below the header."
+                        } else {
+                            "New data will be appended at the bottom of the sheet."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -334,7 +379,8 @@ fun RuleEditorDialog(
                         targetTabOverride,
                         customRegex,
                         selectedColumns,
-                        autoSyncEnabled
+                        autoSyncEnabled,
+                        insertPosition
                     )
                 },
                 enabled = canSave

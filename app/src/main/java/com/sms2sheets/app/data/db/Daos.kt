@@ -31,6 +31,9 @@ interface RoutingRuleDao {
     @Query("SELECT * FROM routing_rules ORDER BY createdAt DESC")
     fun observeAll(): Flow<List<RoutingRuleEntity>>
 
+    @Query("SELECT * FROM routing_rules ORDER BY createdAt ASC")
+    suspend fun getAll(): List<RoutingRuleEntity>
+
     @Query("SELECT * FROM routing_rules WHERE isEnabled = 1 ORDER BY createdAt DESC")
     suspend fun getEnabledRules(): List<RoutingRuleEntity>
 

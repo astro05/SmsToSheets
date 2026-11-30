@@ -16,4 +16,11 @@ class Converters {
     @TypeConverter
     fun toUploadStatus(value: String): UploadStatus =
         runCatching { UploadStatus.valueOf(value) }.getOrDefault(UploadStatus.FAILED)
+
+    @TypeConverter
+    fun fromInsertPosition(value: InsertPosition): String = value.name
+
+    @TypeConverter
+    fun toInsertPosition(value: String): InsertPosition =
+        runCatching { InsertPosition.valueOf(value) }.getOrDefault(InsertPosition.BOTTOM)
 }

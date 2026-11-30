@@ -11,10 +11,14 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.SettingsBackupRestore
 import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -28,6 +32,7 @@ import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -40,12 +45,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sms2sheets.app.data.db.RoutingRuleEntity
 import com.sms2sheets.app.data.db.SheetDestinationEntity
 import com.sms2sheets.app.ui.BannerType
 import com.sms2sheets.app.ui.MainViewModel
+import com.sms2sheets.app.ui.components.BackupRestoreDialog
 import com.sms2sheets.app.ui.components.DestinationEditorDialog
 import com.sms2sheets.app.ui.components.RuleEditorDialog
 import com.sms2sheets.app.ui.components.SetupGuideDialog
@@ -56,6 +63,8 @@ import com.sms2sheets.app.ui.screens.LogsScreen
 import com.sms2sheets.app.ui.screens.RulesScreen
 import com.sms2sheets.app.ui.theme.LocalStatusColors
 import com.sms2sheets.app.ui.theme.SmsToSheetsTheme
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
 
 private enum class AppTab(val label: String, val icon: ImageVector) {
     INBOX("Inbox", Icons.Default.Sms),
@@ -96,6 +105,7 @@ private fun SmsToSheetsRoot(viewModel: MainViewModel = viewModel()) {
     val rules by viewModel.rules.collectAsState()
     val logs by viewModel.logs.collectAsState()
     val isUploading by viewModel.isUploading.collectAsState()
+    val isBackupBusy by viewModel.isBackupBusy.collectAsState()
     val testingDestinationId by viewModel.testingDestinationId.collectAsState()
     val statusBanner by viewModel.statusBanner.collectAsState()
     var activeBannerType by remember { mutableStateOf(BannerType.INFO) }
@@ -152,6 +162,25 @@ private fun SmsToSheetsRoot(viewModel: MainViewModel = viewModel()) {
     var prefilledRuleSender by remember { mutableStateOf("") }
     var showRuleDialog by remember { mutableStateOf(false) }
     var showSetupGuide by remember { mutableStateOf(false) }
+    var showBackupDialog by remember { mutableStateOf(false) }
+
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            showBackupDialog = false
+            viewModel.exportBackup(uri)
+        }
+    }
+
+    val importBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            showBackupDialog = false
+            viewModel.importBackup(uri)
+        }
+    }
 
     val statusColors = LocalStatusColors.current
 
@@ -161,6 +190,17 @@ private fun SmsToSheetsRoot(viewModel: MainViewModel = viewModel()) {
         topBar = {
             TopAppBar(
                 title = { Text("SMS to Sheets") },
+                actions = {
+                    TextButton(onClick = { showBackupDialog = true }) {
+                        Icon(
+                            imageVector = Icons.Default.SettingsBackupRestore,
+                            contentDescription = "Backup & Restore",
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Backup")
+                    }
+                },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.surface,
                     titleContentColor = MaterialTheme.colorScheme.onSurface
@@ -240,7 +280,8 @@ private fun SmsToSheetsRoot(viewModel: MainViewModel = viewModel()) {
                     onToggleEnabled = viewModel::toggleRuleEnabled,
                     onToggleAutoSync = viewModel::toggleRuleAutoSync,
                     onDeleteRule = viewModel::deleteRule,
-                    onRunRuleOnInbox = viewModel::runRuleOnInbox
+                    onRunRuleOnInbox = viewModel::runRuleOnInbox,
+                    onSyncAllRules = viewModel::syncAllRules
                 )
 
                 AppTab.SHEETS -> DestinationsScreen(
@@ -306,7 +347,7 @@ private fun SmsToSheetsRoot(viewModel: MainViewModel = viewModel()) {
             destinations = destinations,
             knownSenders = inboxState.senders,
             onDismiss = { showRuleDialog = false },
-            onSave = { id, name, senderFilter, matchMode, keywordFilter, destId, tabOverride, customRegex, selectedColumns, autoSync ->
+            onSave = { id, name, senderFilter, matchMode, keywordFilter, destId, tabOverride, customRegex, selectedColumns, autoSync, insertPosition ->
                 showRuleDialog = false
                 viewModel.saveRule(
                     existingId = id,
@@ -318,7 +359,8 @@ private fun SmsToSheetsRoot(viewModel: MainViewModel = viewModel()) {
                     targetTabOverride = tabOverride,
                     customRegex = customRegex,
                     selectedColumns = selectedColumns,
-                    autoSyncEnabled = autoSync
+                    autoSyncEnabled = autoSync,
+                    insertPosition = insertPosition
                 )
             }
         )
@@ -326,5 +368,22 @@ private fun SmsToSheetsRoot(viewModel: MainViewModel = viewModel()) {
 
     if (showSetupGuide) {
         SetupGuideDialog(onDismiss = { showSetupGuide = false })
+    }
+
+    if (showBackupDialog) {
+        BackupRestoreDialog(
+            destinationsCount = destinations.size,
+            rulesCount = rules.size,
+            isBusy = isBackupBusy,
+            onExportBackup = {
+                val stamp = LocalDateTime.now()
+                    .format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmm"))
+                exportBackupLauncher.launch("sms2sheets-backup-$stamp.json")
+            },
+            onImportBackup = {
+                importBackupLauncher.launch(arrayOf("*/*"))
+            },
+            onDismiss = { showBackupDialog = false }
+        )
     }
 }

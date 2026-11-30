@@ -20,9 +20,12 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.FloatingActionButton
@@ -39,6 +42,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.sms2sheets.app.data.db.InsertPosition
 import com.sms2sheets.app.data.db.RoutingRuleEntity
 import com.sms2sheets.app.data.db.SheetDestinationEntity
 import com.sms2sheets.app.data.model.SheetColumn
@@ -54,9 +58,11 @@ fun RulesScreen(
     onToggleEnabled: (RoutingRuleEntity) -> Unit,
     onToggleAutoSync: (RoutingRuleEntity) -> Unit,
     onDeleteRule: (RoutingRuleEntity) -> Unit,
-    onRunRuleOnInbox: (RoutingRuleEntity) -> Unit
+    onRunRuleOnInbox: (RoutingRuleEntity) -> Unit,
+    onSyncAllRules: () -> Unit
 ) {
     val destinationMap = destinations.associateBy { it.id }
+    val hasActiveRules = rules.any { it.isEnabled }
 
     Scaffold(
         floatingActionButton = {
@@ -65,38 +71,76 @@ fun RulesScreen(
             }
         }
     ) { innerPadding ->
-        if (rules.isEmpty()) {
-            Box(
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+        ) {
+            Row(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-                    .padding(24.dp),
-                contentAlignment = Alignment.Center
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                Text(
+                    text = "Auto Rules (${rules.size})",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Button(
+                    onClick = onSyncAllRules,
+                    enabled = !isBusy && hasActiveRules
                 ) {
-                    Text(
-                        text = "No Routing Rules Yet",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "Tap + to route specific sender numbers (like bKash, Bank, or Clients) to specific Google Sheet tabs automatically.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    if (isBusy) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp
+                        )
+                    } else {
+                        Icon(
+                            Icons.Default.Sync,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(if (isBusy) "Syncing..." else "Sync All")
                 }
             }
-        } else {
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 88.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
+
+            if (rules.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .padding(24.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "No Routing Rules Yet",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Tap + to route specific sender numbers (like bKash, Bank, or Clients) to specific Google Sheet tabs automatically.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 88.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
                 items(rules, key = { it.id }) { rule ->
                     val dest = destinationMap[rule.destinationId]
                     val targetTab = rule.targetTabOverride.ifBlank { dest?.sheetTabName ?: "SMS_Logs" }
@@ -207,6 +251,9 @@ fun RulesScreen(
                                 if (rule.customRegex.isNotBlank()) {
                                     AssistChip(onClick = {}, label = { Text("Custom Regex") })
                                 }
+                                if (rule.insertPosition == InsertPosition.TOP) {
+                                    AssistChip(onClick = {}, label = { Text("Insert: Top") })
+                                }
                             }
 
                             Row(
@@ -240,6 +287,7 @@ fun RulesScreen(
                     }
                 }
             }
+        }
         }
     }
 }

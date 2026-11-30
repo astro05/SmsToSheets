@@ -1,5 +1,6 @@
 package com.sms2sheets.app.network
 
+import com.sms2sheets.app.data.db.InsertPosition
 import com.sms2sheets.app.data.db.SheetDestinationEntity
 import com.sms2sheets.app.data.model.SheetColumn
 import kotlinx.coroutines.Dispatchers
@@ -84,11 +85,13 @@ class SheetsUploader {
                     val json = runCatching { JSONObject(rawBody) }.getOrNull()
                     if (json != null && json.optBoolean("ok", false)) {
                         val scriptVersion = json.optString("version", "1.0.0")
-                        val isOutdated = scriptVersion.startsWith("1.0")
+                        val isOutdated = scriptVersion.startsWith("1.0") ||
+                            scriptVersion.startsWith("1.1") ||
+                            scriptVersion.startsWith("1.2")
                         ConnectionTestResult(
                             success = true,
                             message = if (isOutdated) {
-                                "Connected (Script v$scriptVersion). Update Code.gs and deploy a New version for custom column selection."
+                                "Connected (Script v$scriptVersion). Update Code.gs to v1.3.0 and deploy a New version for Top-row insert & custom columns."
                             } else {
                                 "Connected: ${json.optString("service", "Apps Script Bridge")} (v$scriptVersion)"
                             }
@@ -112,7 +115,8 @@ class SheetsUploader {
         destination: SheetDestinationEntity,
         sheetTabOverride: String?,
         rows: List<SheetUploadRow>,
-        selectedColumns: List<SheetColumn> = SheetColumn.defaultList
+        selectedColumns: List<SheetColumn> = SheetColumn.defaultList,
+        insertPosition: InsertPosition = InsertPosition.BOTTOM
     ): UploadBatchResult = withContext(Dispatchers.IO) {
         if (rows.isEmpty()) {
             return@withContext UploadBatchResult(success = true, inserted = 0, skipped = 0)
@@ -137,6 +141,7 @@ class SheetsUploader {
                 put("spreadsheetId", destination.spreadsheetId.trim())
             }
             put("sheetName", targetSheet)
+            put("insertPosition", insertPosition.name)
 
             val selectedSet = selectedColumns.distinct().ifEmpty { SheetColumn.defaultList }.toSet()
             val colsArray = JSONArray()
@@ -209,7 +214,8 @@ class SheetsUploader {
                         inserted = json.optInt("inserted", rows.size),
                         skipped = json.optInt("skipped", 0),
                         sheetName = json.optString("sheetName", targetSheet),
-                        legacyScriptWarning = !json.has("columns")
+                        legacyScriptWarning = !json.has("columns") ||
+                            (insertPosition == InsertPosition.TOP && !json.has("insertPosition"))
                     )
                 } else {
                     UploadBatchResult(

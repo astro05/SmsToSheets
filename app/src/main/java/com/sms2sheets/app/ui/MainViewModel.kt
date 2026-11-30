@@ -1,9 +1,14 @@
 package com.sms2sheets.app.ui
 
+import android.Manifest
 import android.app.Application
+import android.content.pm.PackageManager
+import android.net.Uri
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.sms2sheets.app.SmsToSheetsApp
+import com.sms2sheets.app.data.db.InsertPosition
 import com.sms2sheets.app.data.db.MatchMode
 import com.sms2sheets.app.data.db.RoutingRuleEntity
 import com.sms2sheets.app.data.db.SheetDestinationEntity
@@ -53,6 +58,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val smsRepo = app.smsReaderRepository
     private val uploader = app.sheetsUploader
     private val orchestrator = app.syncOrchestrator
+    private val backupManager = app.backupManager
 
     val destinations: StateFlow<List<SheetDestinationEntity>> =
         destinationDao.observeAll().stateIn(
@@ -83,6 +89,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _isUploading = MutableStateFlow(false)
     val isUploading: StateFlow<Boolean> = _isUploading.asStateFlow()
+
+    private val _isBackupBusy = MutableStateFlow(false)
+    val isBackupBusy: StateFlow<Boolean> = _isBackupBusy.asStateFlow()
 
     private val _testingDestinationId = MutableStateFlow<Long?>(null)
     val testingDestinationId: StateFlow<Long?> = _testingDestinationId.asStateFlow()
@@ -247,11 +256,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         targetTabOverride: String,
         customRegex: String,
         selectedColumns: List<SheetColumn>,
-        autoSyncEnabled: Boolean
+        autoSyncEnabled: Boolean,
+        insertPosition: InsertPosition
     ) {
         viewModelScope.launch {
             val serializedCols = SheetColumn.serialize(selectedColumns)
             val cols = SheetColumn.deserialize(serializedCols)
+            val existing = if (existingId > 0L) ruleDao.getById(existingId) else null
             ruleDao.upsert(
                 RoutingRuleEntity(
                     id = existingId,
@@ -266,7 +277,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     customRegex = customRegex.trim(),
                     selectedColumns = serializedCols,
                     autoSyncEnabled = autoSyncEnabled,
-                    isEnabled = true
+                    isEnabled = existing?.isEnabled ?: true,
+                    insertPosition = insertPosition,
+                    createdAt = existing?.createdAt ?: System.currentTimeMillis()
                 )
             )
             postBanner("Saved rule '${name.trim()}'", BannerType.SUCCESS)
@@ -303,16 +316,60 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun runRuleOnInbox(rule: RoutingRuleEntity) {
+        if (!hasReadSmsPermission()) {
+            postBanner("Grant SMS permissions in the Inbox tab first", BannerType.ERROR)
+            return
+        }
         viewModelScope.launch {
             _isUploading.value = true
-            val messages = _allMessages.value.ifEmpty {
-                smsRepo.loadInboxMessages(limit = 500).also { _allMessages.value = it }
-            }
+            val messages = smsRepo.loadInboxMessages(limit = 500).also { _allMessages.value = it }
             val summary = orchestrator.runRuleOnExistingMessages(rule, messages)
             _isUploading.value = false
             postSummaryBanner(summary.uploadedCount, summary.failedCount, summary.message)
         }
     }
+
+    fun syncAllRules() {
+        if (!hasReadSmsPermission()) {
+            postBanner("Grant SMS permissions in the Inbox tab first", BannerType.ERROR)
+            return
+        }
+        viewModelScope.launch {
+            _isUploading.value = true
+            val messages = smsRepo.loadInboxMessages(limit = 500).also { _allMessages.value = it }
+            val summary = orchestrator.syncAllRules(messages)
+            _isUploading.value = false
+            postSummaryBanner(summary.uploadedCount, summary.failedCount, summary.message)
+        }
+    }
+
+    fun exportBackup(uri: Uri) {
+        viewModelScope.launch {
+            _isBackupBusy.value = true
+            val result = backupManager.exportToUri(app, uri)
+            _isBackupBusy.value = false
+            postBanner(
+                result.message,
+                if (result.success) BannerType.SUCCESS else BannerType.ERROR
+            )
+        }
+    }
+
+    fun importBackup(uri: Uri) {
+        viewModelScope.launch {
+            _isBackupBusy.value = true
+            val result = backupManager.importFromUri(app, uri)
+            _isBackupBusy.value = false
+            postBanner(
+                result.message,
+                if (result.success) BannerType.SUCCESS else BannerType.ERROR
+            )
+        }
+    }
+
+    private fun hasReadSmsPermission(): Boolean =
+        ContextCompat.checkSelfPermission(app, Manifest.permission.READ_SMS) ==
+            PackageManager.PERMISSION_GRANTED
 
     fun retryLog(log: UploadLogEntity) {
         viewModelScope.launch {
