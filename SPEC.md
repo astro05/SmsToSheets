@@ -1,7 +1,7 @@
 # SMS to Sheets — Project Specification (`SPEC.md`)
 
 **Application ID**: `com.sms2sheets.app`  
-**Current Version**: `1.3.0` (`versionCode = 4`)  
+**Current Version**: `1.4.0` (`versionCode = 5`)  
 **Minimum SDK**: Android 8.0 (API 26)  
 **Target / Compile SDK**: Android 15 (API 35)  
 
@@ -39,6 +39,11 @@
 7. **Local Backup & Restore (`BackupManager`, `BackupRestoreDialog`)**
    - Exports all `SheetDestinationEntity` settings and `RoutingRuleEntity` rules to a local `.json` file via Android Storage Access Framework (`CreateDocument`), persisting outside app-private storage so backups survive uninstall/reinstall without extra storage permissions.
    - Restores destinations and rules from a selected `.json` file (`OpenDocument`) inside a Room transaction, remapping `destinationId` foreign keys (with destination-name fallback) and avoiding duplicate entries.
+8. **Home Screen Sync Widget (`SyncWidgetProvider`, `WidgetSyncWorker`)**
+   - A resizable 3×1 `AppWidgetProvider` widget (`res/layout/widget_sync.xml`, `res/xml/sync_widget_info.xml`) with a sync button that broadcasts `ACTION_SYNC` to the provider.
+   - The provider enqueues `WidgetSyncWorker` as unique WorkManager work (`ExistingWorkPolicy.KEEP`), which loads up to 500 inbox messages and calls `SyncOrchestrator.syncAllRules` without opening the app.
+   - Shows a spinner while syncing and the last result (uploaded / failed / up to date, with time) afterwards, persisted in the `sync_widget` `SharedPreferences`; tapping the text area opens `MainActivity`.
+   - Reports a status message instead of syncing when `READ_SMS` is not granted or no rules are enabled.
 
 ---
 
@@ -66,11 +71,11 @@
 ├── app/
 │   ├── build.gradle.kts              # Android module config, dependencies, release signing
 │   ├── build/outputs/apk/release/
-│   │   └── app-release.apk           # Tracked signed release APK (v1.3.0)
+│   │   └── app-release.apk           # Signed release APK build output (git-ignored; published via GitHub Releases)
 │   ├── proguard-rules.pro            # R8 keep rules for Room, WorkManager, Receiver, enums
 │   └── src/
 │       ├── main/
-│       │   ├── AndroidManifest.xml   # Permissions, MainActivity, SmsReceiver
+│       │   ├── AndroidManifest.xml   # Permissions, MainActivity, SmsReceiver, SyncWidgetProvider
 │       │   ├── java/com/sms2sheets/app/
 │       │   │   ├── SmsToSheetsApp.kt
 │       │   │   ├── MainActivity.kt
@@ -81,12 +86,13 @@
 │       │   │   ├── domain/           # MessageExtractor.kt
 │       │   │   ├── network/          # SheetsUploader.kt
 │       │   │   ├── sms/              # SmsReaderRepository.kt, SmsReceiver.kt, SmsUploadWorker.kt, SyncOrchestrator.kt
+│       │   │   ├── widget/           # SyncWidgetProvider.kt, WidgetSyncWorker.kt
 │       │   │   └── ui/
 │       │   │       ├── MainViewModel.kt
 │       │   │       ├── theme/        # Theme.kt
 │       │   │       ├── components/   # BackupRestoreDialog.kt, DestinationEditorDialog.kt, RuleEditorDialog.kt, UploadSheetDialog.kt, SetupGuideDialog.kt
 │       │   │       └── screens/      # InboxScreen.kt, RulesScreen.kt, DestinationsScreen.kt, LogsScreen.kt
-│       │   └── res/                  # values/, values-night/, values-v29/, values-night-v29/, drawable/, mipmap-anydpi-v26/
+│       │   └── res/                  # values/, values-night/, values-v29/, values-night-v29/, drawable/, layout/, xml/, mipmap-anydpi-v26/
 │       └── test/java/com/sms2sheets/app/
 │           ├── data/db/ConvertersTest.kt
 │           ├── data/model/SheetColumnTest.kt

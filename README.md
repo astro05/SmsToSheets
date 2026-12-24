@@ -1,14 +1,15 @@
 # SMS to Sheets (Android App)
 
-An Android app (Kotlin + Jetpack Compose, `v1.3.0`) that reads SMS messages and uploads selected messages—or automatically routes incoming messages from specific phone numbers/sender IDs—into specific Google Sheets tabs with customizable column selection.
+An Android app (Kotlin + Jetpack Compose, `v1.4.0`) that reads SMS messages and uploads selected messages—or automatically routes incoming messages from specific phone numbers/sender IDs—into specific Google Sheets tabs with customizable column selection.
 
-> **Download Release APK (`v1.3.0`):** [`app-release.apk`](app/build/outputs/apk/release/app-release.apk) ([Direct Download](https://github.com/astro05/SmsToSheets/raw/master/app/build/outputs/apk/release/app-release.apk))  
+> **Download Release APK (`v1.4.0`):** [`app-release.apk`](https://github.com/astro05/SmsToSheets/releases/latest/download/app-release.apk) ([All Releases](https://github.com/astro05/SmsToSheets/releases))  
 > **Technical Spec:** See [SPEC.md](SPEC.md) for the full technical specification, database schema, and Apps Script API contract.
 
 ## Features
 - **Manual Inbox Sync**: Browse SMS grouped by sender number, search, multi-select messages, choose target columns, and upload chronologically (oldest to newest) to any connected Google Sheet & Tab.
 - **Automatic Background Routing**: Create rules per sender number/ID (e.g., `bKash`, `StanChartBD`, `+88017...`) with optional keyword filters so matching incoming SMS auto-upload via `WorkManager` (with offline retry).
 - **Sync All Rules**: Tap **Sync All** at the top of the **Auto Rules** tab to run all active rules against your SMS inbox in one tap.
+- **Home Screen Sync Widget**: Add the **SMS to Sheets** widget to your home screen and tap its sync icon to run all active rules in the background without opening the app; the widget shows the latest sync result.
 - **Top or Bottom Row Insertion (Sorted by SMS Date / Time)**: Choose per rule whether new rows insert at the **Top (Below Header)** (newest to oldest) or at the **Bottom (Usual)** (oldest to newest); `Code.gs` keeps the sheet sorted by `Date / Time`.
 - **Local Backup & Restore**: Tap **Backup** in the top bar to save all Google Sheet settings and Auto Rules to a local `.json` file (e.g., in Downloads) and restore them after reinstalling the app.
 - **Per-Rule Column Selection**: Choose exactly which columns (`Message ID`, `Date / Time`, `Sender`, `Message Body`, `Extracted Amount`, `Extracted Code / OTP`, `Custom Extract`, `Rule Name`, `Sync Mode`, `Uploaded At`) are uploaded per rule or manual sync.
@@ -49,7 +50,7 @@ An Android app (Kotlin + Jetpack Compose, `v1.3.0`) that reads SMS messages and 
    ```powershell
    .\gradlew.bat testReleaseUnitTest --no-daemon
    ```
-3. Build the signed Release APK ([`app/build/outputs/apk/release/app-release.apk`](app/build/outputs/apk/release/app-release.apk)):
+3. Build the signed Release APK (output: `app/build/outputs/apk/release/app-release.apk`, git-ignored and published via GitHub Releases):
    ```powershell
    .\gradlew.bat assembleRelease --no-daemon
    ```
@@ -77,3 +78,4 @@ An Android app (Kotlin + Jetpack Compose, `v1.3.0`) that reads SMS messages and 
 3. **Manual Sync**: Open **Inbox**, filter by sender chip or search, select messages, tap **Upload to Sheet**, choose your columns and tab, and tap **Upload Now**.
 4. **Auto Rules**: Open **Auto Rules** → tap **+** (or tap **Auto-Rule** in Inbox) → pick sender number(s), target Sheet/Tab, **Insert Row Position** (`Top (Below Header)` or `Bottom (Usual)`), **Columns to Upload**, optional **Custom Extract Regex**, and toggle **Auto-upload incoming SMS**. Use **Sync All** at the top to backfill all active rules at once.
 5. **Backup & Restore**: Tap **Backup** in the top app bar to save a local `.json` backup file of your Sheet connections and Auto Rules, or restore them on a fresh install.
+6. **Home Screen Widget**: Long-press your home screen → **Widgets** → **SMS to Sheets** → drag it onto the home screen. Tap the sync icon to sync all active rules without opening the app (SMS permission must already be granted and at least one rule enabled). Tap the widget text to open the app.
